@@ -9,8 +9,17 @@ import Topbar from "./Topbar";
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
 
-  // Authentication redirect removed to avoid navigating to the deleted login route.
-  // If you want to enforce auth checks, we can add a different flow (mock auth or server-side checks).
+  // Client-side guard: require demo_auth flag set in localStorage, otherwise redirect to login
+  useEffect(() => {
+    try {
+      const token = localStorage.getItem("demo_auth");
+      if (!token) {
+        router.push("/auth/login");
+      }
+    } catch (e) {
+      router.push("/auth/login");
+    }
+  }, [router]);
 
   return (
     <div className="flex h-screen bg-gray-900">

@@ -1,132 +1,47 @@
-import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signOut,
-  sendPasswordResetEmail,
-  User,
-  sendEmailVerification,
-} from "firebase/auth";
-import { doc, setDoc, getDoc } from "firebase/firestore";
-import { auth, db } from "./config";
-import { User as AppUser } from "@/types";
+// Minimal mock auth surface for dev/demo use. Replaces Firebase auth calls.
 
-export const signUp = async (
-  email: string,
-  password: string,
-  loginId: string,
-  displayName?: string
-): Promise<User> => {
-  // Validate login ID (6-12 characters, unique)
-  if (loginId.length < 6 || loginId.length > 12) {
-    throw new Error("Login ID must be between 6-12 characters");
-  }
+type AppUser = {
+  uid: string;
+  email: string;
+  displayName?: string;
+  role?: string;
+};
 
-  // Check if login ID already exists (with offline error handling)
-  try {
-    const loginIdDoc = await getDoc(doc(db, "loginIds", loginId));
-    if (loginIdDoc.exists()) {
-      throw new Error("Login ID already exists");
-    }
-  } catch (error: any) {
-    // If offline or network error, we'll still try to create the user
-    // The uniqueness will be enforced by Firestore rules
-    if (error.code === "unavailable" || error.message?.includes("offline")) {
-      console.warn("Firestore offline, proceeding with signup. Uniqueness will be checked on server.");
-      // Continue with signup - Firestore rules will enforce uniqueness
-    } else {
-      throw error;
-    }
-  }
+const demoUser: AppUser = { uid: "user_demo", email: "demo@local", displayName: "Demo User", role: "inventory_manager" };
 
-  // Create user (this works offline too, will sync when online)
-  const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-  const user = userCredential.user;
+const users: Array<{ email: string; password: string; user: AppUser }> = [
+  { email: demoUser.email, password: "password", user: demoUser },
+];
 
-  // Send email verification (skip if offline)
-  try {
-    await sendEmailVerification(user);
-  } catch (error: any) {
-    console.warn("Email verification failed (may be offline):", error);
-  }
-
-  // Save login ID mapping (with error handling)
-  try {
-    await setDoc(doc(db, "loginIds", loginId), {
-      userId: user.uid,
-      email: user.email,
-    });
-  } catch (error: any) {
-    if (error.code === "unavailable" || error.message?.includes("offline")) {
-      // If offline, the write will be queued and synced when online
-      console.warn("Firestore offline, login ID will be saved when online");
-    } else if (error.code === "permission-denied") {
-      throw new Error("Signup failed. Please check Firestore security rules.");
-    } else {
-      throw error;
-    }
-  }
-
-  // Create user document (with error handling)
-  try {
-    const userData: AppUser = {
-      id: user.uid,
-      email: user.email || "",
-      displayName: displayName || loginId,
-      role: "staff",
-      createdAt: new Date(),
-    };
-
-    await setDoc(doc(db, "users", user.uid), userData);
-  } catch (error: any) {
-    if (error.code === "unavailable" || error.message?.includes("offline")) {
-      console.warn("Firestore offline, user data will be saved when online");
-    } else if (error.code === "permission-denied") {
-      throw new Error("Signup failed. Please check Firestore security rules.");
-    } else {
-      throw error;
-    }
-  }
-
+export const signUp = async (email: string, password: string, loginId?: string, displayName?: string) => {
+  const exists = users.find((u) => u.email === email);
+  if (exists) throw new Error("Email already exists");
+  const user = { uid: `user_${Math.random().toString(36).slice(2, 9)}`, email, displayName: displayName || loginId || email, role: "staff" };
+  users.push({ email, password, user });
   return user;
 };
 
-export const login = async (loginIdOrEmail: string, password: string): Promise<User> => {
-  // Check if it's a login ID or email
-  let email = loginIdOrEmail;
-  
-  // If it's a login ID (doesn't contain @), look up the email
-  if (!loginIdOrEmail.includes("@")) {
-    const loginIdDoc = await getDoc(doc(db, "loginIds", loginIdOrEmail));
-    if (!loginIdDoc.exists()) {
-      throw new Error("Invalid Login Id or Password");
-    }
-    email = loginIdDoc.data().email;
-  }
-
-  try {
-    const userCredential = await signInWithEmailAndPassword(auth, email, password);
-    return userCredential.user;
-  } catch (error: any) {
-    throw new Error("Invalid Login Id or Password");
-  }
+export const login = async (loginIdOrEmail: string, password: string) => {
+  const found = users.find((u) => u.email === loginIdOrEmail || u.user.displayName === loginIdOrEmail || (loginIdOrEmail === "demo" && u.email === demoUser.email));
+  if (!found || found.password !== password) throw new Error("Invalid credentials");
+  return found.user as any;
 };
 
-export const logout = async (): Promise<void> => {
-  await signOut(auth);
+export const logout = async () => {
+  // no-op for demo
 };
 
-export const resetPassword = async (email: string): Promise<void> => {
-  await sendPasswordResetEmail(auth, email);
+export const resetPassword = async (email: string) => {
+  // In a real app, send reset email. Here we just return.
+  return;
 };
 
-export const getCurrentUser = (): User | null => {
-  return auth.currentUser;
+export const getCurrentUser = () => {
+  // For server-side pages we'll return the demo user so pages render.
+  return demoUser as any;
 };
 
-export const getUserData = async (userId: string): Promise<AppUser | null> => {
-  const userDoc = await getDoc(doc(db, "users", userId));
-  if (!userDoc.exists()) {
-    return null;
-  }
-  return { id: userDoc.id, ...userDoc.data() } as AppUser;
+export const getUserData = async (userId: string) => {
+  const found = users.find((u) => u.user.uid === userId);
+  return found ? found.user : null;
 };
